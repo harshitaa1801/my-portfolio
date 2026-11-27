@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Grand Illusion: Why Prometheus and Loki Aren't the Same Database - Harshita Jain</title>
+
+    <meta name="description" content="Clear up the biggest misconception in observability: Prometheus and Loki are two completely separate databases. Learn how Grafana connects them and understand the push vs. pull model.">
+    <meta name="keywords" content="Prometheus, Loki, Grafana, observability, monitoring, DevOps, PromQL, LogQL, Promtail, metrics, logs">
+    <meta name="author" content="Harshita Jain">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://harshitajn.tech/blog/observability-series/part-1/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://harshitajn.tech/blog/observability-series/part-1/">
+    <meta property="og:title" content="The Grand Illusion: Why Prometheus and Loki Aren't the Same Database">
+    <meta property="og:description" content="Clear up the biggest misconception in observability: Prometheus and Loki are two completely separate databases. Learn how Grafana connects them.">
+    <meta property="og:image" content="https://harshitajn.tech/images/observability-stack.jpg">
+    <meta property="og:site_name" content="Harshita Jain - Developer Blog">
+    <meta property="article:author" content="Harshita Jain">
+    <meta property="article:published_time" content="2026-06-22T00:00:00Z">
+    <meta property="article:modified_time" content="2026-06-22T00:00:00Z">
+    <meta property="article:section" content="Observability">
+    <meta property="article:tag" content="Prometheus">
+    <meta property="article:tag" content="Loki">
+    <meta property="article:tag" content="Grafana">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://harshitajn.tech/blog/observability-series/part-1/">
+    <meta name="twitter:title" content="The Grand Illusion: Why Prometheus and Loki Aren't the Same Database">
+    <meta name="twitter:description" content="Clear up the biggest misconception in observability: Prometheus and Loki are two completely separate databases. Learn how Grafana connects them.">
+    <meta name="twitter:image" content="https://harshitajn.tech/images/observability-stack.jpg">
+    <meta name="twitter:creator" content="@harshitajain">
+
+    <!-- Structured Data JSON-LD -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": "The Grand Illusion: Why Prometheus and Loki Aren't the Same Database",
+        "description": "Clear up the biggest misconception in observability: Prometheus and Loki are two completely separate databases. Learn how Grafana connects them and understand the push vs. pull model.",
+        "image": "https://harshitajn.tech/images/observability-stack.jpg",
+        "author": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech",
+            "sameAs": [
+                "https://github.com/harshitaa1801",
+                "https://www.linkedin.com/in/harshitajn/"
+            ]
+        },
+        "publisher": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech"
+        },
+        "datePublished": "2026-06-22T00:00:00Z",
+        "dateModified": "2026-06-22T00:00:00Z",
+        "mainEntityOfPage": {
+            "@type": "WebPage",
+            "@id": "https://harshitajn.tech/blog/observability-series/part-1/"
+        },
+        "keywords": ["Prometheus", "Loki", "Grafana", "observability", "monitoring", "DevOps", "PromQL", "LogQL"],
+        "articleSection": "Observability",
+        "wordCount": 900,
+        "timeRequired": "PT6M",
+        "position": 1,
+        "isPartOf": {
+            "@type": "CreativeWorkSeries",
+            "name": "Under the Hood of the Observability Stack"
+        }
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'accent': '#3b82f6',
+                        'accent-light': '#60a5fa'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .prose h2 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-top: 2rem;
+            margin-bottom: 1rem;
+            color: #111827;
+        }
+        .prose h3 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-top: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: #1f2937;
+        }
+        .prose p {
+            margin-bottom: 1rem;
+            line-height: 1.625;
+            color: #374151;
+        }
+        .prose ul {
+            margin-bottom: 1rem;
+            margin-left: 1.5rem;
+            list-style-type: disc;
+        }
+        .prose li {
+            color: #374151;
+            margin-bottom: 0.5rem;
+        }
+        .prose code {
+            background-color: #f3f4f6;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.875rem;
+            font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+            color: #6366f1;
+        }
+        .prose pre {
+            background-color: #111827;
+            color: #f9fafb;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-bottom: 1rem;
+            max-width: 100%;
+            white-space: pre;
+        }
+        .prose pre code {
+            background-color: transparent;
+            color: #f9fafb;
+            padding: 0;
+        }
+        .prose blockquote {
+            border-left: 4px solid #6366f1;
+            padding-left: 1rem;
+            font-style: italic;
+            color: #4b5563;
+            margin: 1rem 0;
+        }
+        .content-container {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
+        /* Tooltip styles */
+        .tooltip-term {
+            border-bottom: 1px dotted #3b82f6;
+            cursor: help;
+            position: relative;
+            color: #3b82f6;
+            font-weight: 500;
+        }
+
+        .tooltip-term:hover {
+            border-bottom-style: solid;
+        }
+
+        .tooltip-term .tooltip-content {
+            visibility: hidden;
+            opacity: 0;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #1f2937;
+            color: #f9fafb;
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 400;
+            line-height: 1.5;
+            width: max-content;
+            max-width: 300px;
+            z-index: 100;
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            margin-bottom: 8px;
+        }
+
+        .tooltip-term .tooltip-content::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 6px;
+            border-style: solid;
+            border-color: #1f2937 transparent transparent transparent;
+        }
+
+        .tooltip-term:hover .tooltip-content,
+        .tooltip-term:focus .tooltip-content {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        /* Mobile tooltip adjustments */
+        @media (max-width: 640px) {
+            .tooltip-term .tooltip-content {
+                position: fixed;
+                bottom: auto;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                max-width: 90vw;
+                margin-bottom: 0;
+            }
+            .tooltip-term .tooltip-content::after {
+                display: none;
+            }
+        }
+
+        /* TL;DR box */
+        .tldr-box {
+            background-color: #fefce8;
+            border: 1px solid #fde047;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+        }
+
+        /* Note / callout box */
+        .note-box {
+            background-color: #f8fafc;
+            border-left: 4px solid #3b82f6;
+            border-radius: 0.5rem;
+            padding: 1rem 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* Series navigation box */
+        .series-nav {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin: 1.5rem 0;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Navigation -->
+    <nav class="fixed top-0 w-full bg-white/80 backdrop-blur-sm border-b border-gray-200 z-50">
+        <div class="max-w-4xl mx-auto px-6 py-4">
+            <div class="flex justify-between items-center">
+                <div class="font-mono font-semibold text-lg">
+                    <a href="/" class="hover:text-accent transition-colors">
+                        <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+                    </a>
+                </div>
+                <div class="hidden md:flex space-x-8">
+                    <a href="/" class="text-gray-600 hover:text-accent transition-colors">Home</a>
+                    <a href="/#about" class="text-gray-600 hover:text-accent transition-colors">About</a>
+                    <a href="/#projects" class="text-gray-600 hover:text-accent transition-colors">Projects</a>
+                    <a href="/blog/" class="text-gray-600 hover:text-accent transition-colors">Blog</a>
+                    <a href="/#contact" class="text-gray-600 hover:text-accent transition-colors">Contact</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="pt-24 pb-16 px-6 content-container">
+        <div class="max-w-4xl mx-auto">
+            <!-- Series Badge -->
+            <div class="mb-6">
+                <span class="inline-flex items-center bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+                    </svg>
+                    Observability Series - Part 1 of 5
+                </span>
+            </div>
+
+            <!-- Article Header -->
+            <header class="mb-12">
+                <h1 class="text-4xl md:text-5xl font-bold mb-6 text-balance">
+                    The Grand Illusion: Why Prometheus and Loki Aren't the Same Database
+                </h1>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600 mb-6 whitespace-nowrap">
+                    <time datetime="2026-06-22">June 22, 2026</time>
+                    <span>•</span>
+                    <span>6 min read</span>
+                    <span>•</span>
+                    <span class="text-accent">Observability</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Prometheus</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Loki</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Grafana</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">DevOps</span>
+                </div>
+            </header>
+
+            <!-- Article Content -->
+            <article class="prose max-w-none">
+                <!-- TL;DR -->
+                <div class="tldr-box">
+                    <p class="font-semibold text-yellow-800 mb-2">TL;DR</p>
+                    <p class="text-yellow-900 mb-0">Prometheus stores numbers (metrics). Loki stores text (logs). They are separate databases that only look like one because Grafana queries both and shows the results side by side. Prometheus pulls its data, Loki has it pushed by an agent, and the one place they meet is Prometheus monitoring the health of that agent.</p>
+                </div>
+
+                <p>If you spend enough time in DevOps or backend engineering, you'll eventually hear someone say, "We use Prometheus and Loki for our monitoring." People say it so fast, and so often, that it's easy to assume they are merged into one giant, all-knowing database.</p>
+
+                <p>Let's clear up the biggest misconception in observability right away: <strong><span class="tooltip-term" tabindex="0">Prometheus<span class="tooltip-content">An open-source monitoring system and time-series database, originally built at SoundCloud and now a CNCF project. It stores numbers associated with a timestamp and is very fast at crunching them.</span></span></strong> does NOT contain your application logs, and it does not store <span class="tooltip-term" tabindex="0">Loki<span class="tooltip-content">A log aggregation system inspired by Prometheus, built by Grafana Labs. It doesn't index the text of your logs, just the labels, making it highly cost-effective.</span></span>'s log data. They are two completely separate databases, often running side-by-side, doing two completely different jobs.</p>
+
+                <ul>
+                    <li><strong>Prometheus</strong> is a database exclusively for numbers (metrics).</li>
+                    <li><strong>Loki</strong> is a database exclusively for text (logs).</li>
+                </ul>
+
+                <p>So, if they are completely separate databases, why does everyone group them together? And how are they actually connected? It comes down to a brilliant piece of UI trickery, and a hidden "meta" connection under the hood.</p>
+
+                <h2>1. Grafana: The Glass Window</h2>
+
+                <p>The main reason people think Prometheus and Loki are the same database is because of <strong>Grafana</strong>.</p>
+
+                <p>Grafana is the visual frontend—the glass window into your data. Under the hood, Grafana acts as a bilingual translator. When you build a dashboard to monitor your Django application, Grafana does a split-second routine:</p>
+
+                <ul>
+                    <li>It turns to the left and sends a <span class="tooltip-term" tabindex="0">PromQL<span class="tooltip-content">Prometheus Query Language. The specific syntax used to ask Prometheus to calculate and graph its numbers.</span></span> query to Prometheus: <em>"Give me the line graph for the API latency."</em></li>
+                    <li>It turns to the right and sends a <span class="tooltip-term" tabindex="0">LogQL<span class="tooltip-content">Loki Query Language. Similar to PromQL, but used specifically for filtering and searching through massive amounts of text logs.</span></span> query to Loki: <em>"Give me the raw text error logs for that exact same API."</em></li>
+                    <li>It stitches them together on your screen so perfectly that it looks like they came from the same place.</li>
+                </ul>
+
+                <p><strong>They don't share data. They just share the same presentation screen.</strong></p>
+
+                <h2>2. Push vs. Pull: How They Actually Get Their Data</h2>
+
+                <p>The second major difference is how data physically enters these databases. They use completely opposite network philosophies.</p>
+
+                <p><strong>Prometheus uses a <span class="tooltip-term" tabindex="0">"Pull" model<span class="tooltip-content">In a Pull model, the central server reaches out to grab data. In a Push model, the clients actively send their data to the central server.</span></span>.</strong> Think of Prometheus as a health inspector. It walks around with a clipboard and actively knocks on the door of your Django application every 15 seconds (a common setting; the built-in default is one minute), scraping the <code>/metrics</code> endpoint to ask, <em>"How much CPU are you using right now?"</em> If your app is dead, Prometheus notes the failure by setting a special metric called <code>up</code> to <code>0</code>, and walks away.</p>
+
+                <p><strong>Loki uses a "Push" model.</strong> Loki doesn't knock on doors. It just sits there and waits. Instead, it relies on an agent called <span class="tooltip-term" tabindex="0">Promtail<span class="tooltip-content">The lightweight agent that ships with Loki. Its only job is to discover log files, attach labels to them, and push them to the Loki database.</span></span>, which runs on your application server. Promtail acts like a mail carrier—it reads your physical log files, stuffs them into an envelope, compresses them, and pushes (HTTP POST) them over the network to Loki's API.</p>
+
+                <div class="note-box">
+                    <p class="mb-0"><strong>A note on Promtail:</strong> Grafana deprecated Promtail in early 2025, and it reached end-of-life on March 2, 2026. Its replacement is <strong>Grafana Alloy</strong>. This series uses Promtail because it's simple to explain and still very common in existing setups. The concepts (tailing files, a positions bookmark, batching and pushing to Loki) carry over directly to Alloy.</p>
+                </div>
+
+                <h2>3. The "Meta" Connection (Where They Finally Intersect)</h2>
+
+                <p>I mentioned that Prometheus doesn't store your logs. But that doesn't mean Prometheus and Loki's ecosystem completely ignore each other. There is one powerful intersection point.</p>
+
+                <p>While Prometheus doesn't store the logs that Promtail collects, <strong>it does store the health metrics of Promtail itself</strong>.</p>
+
+                <p>Promtail is an application running quietly in the background of your Linux server. Like any good modern application, Promtail exposes its own internal health numbers. If you want to make sure your log pipeline isn't failing, you simply tell Prometheus to monitor the mail carrier!</p>
+
+                <p>You do this by adding a quick job to your <code>prometheus.yml</code> file:</p>
+
+                <pre><code>scrape_configs:
+  - job_name: 'django_production'
+    static_configs:
+      - targets: ['localhost:8000']
+
+  # Prometheus now asks Promtail for its health!
+  - job_name: 'promtail'
+    static_configs:
+      - targets: ['localhost:9080']</code></pre>
+
+                <p>Once you do this, Prometheus starts collecting internal numbers from Promtail, like <code>promtail_read_bytes_total</code> (how much log text it read) and <code>promtail_sent_bytes_total</code> (how much compressed data it sent to Loki).</p>
+
+                <p>Because we have these two numbers, we don't have to guess how well our logging pipeline is performing. We can actually prove it by writing a quick PromQL query in Grafana to calculate our exact live compression ratio:</p>
+
+                <pre><code>sum(rate(promtail_read_bytes_total[5m])) / sum(rate(promtail_sent_bytes_total[5m]))</code></pre>
+
+                <p>If this query returns a <strong>5</strong>, it means Promtail is squashing your logs down by 5x before sending them over the network, saving you a lot of bandwidth.</p>
+
+                <p>Two small caveats. First, <code>promtail_sent_bytes_total</code> measures the whole network payload, including timestamps, labels and formatting, so this is an end-to-end ratio, not a pure compression score. It can even drop below 1 (more on that "negative compression" trap in Part 5). Second, <code>promtail_read_bytes_total</code> is technically exposed as a gauge, not a counter. Because it only grows for a given file, <code>rate()</code> works on it in practice, but don't be surprised if a linter complains.</p>
+
+                <p>By keeping logs and metrics separated, the architecture stays incredibly fast and resilient.</p>
+
+                <!-- Series Navigation -->
+                <div class="series-nav">
+                    <p class="text-gray-700 font-medium mb-2">Up Next in the Series:</p>
+                    <p class="text-gray-600 mb-3">In the next post, we dive into exactly how Prometheus handles scraping thousands of numbers a second, and why the <strong>"Write-Ahead Log"</strong> is the most important concept to understand.</p>
+                    <a href="/blog/observability-series/part-2/" class="inline-flex items-center text-accent font-medium hover:underline">
+                        Part 2: How Prometheus Actually Uses RAM and Disk
+                        <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </a>
+                </div>
+            </article>
+
+            <!-- Article Footer -->
+            <footer class="mt-12 pt-8 border-t border-gray-200">
+                <div class="flex items-center justify-between">
+                    <div class="text-sm text-gray-600">
+                        Found this helpful? Share it with others learning about observability and monitoring.
+                    </div>
+                    <a href="/blog/" class="text-accent hover:text-accent-light transition-colors font-medium">
+                        ← Back to Blog
+                    </a>
+                </div>
+            </footer>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 text-white py-8 px-6">
+        <div class="max-w-4xl mx-auto text-center">
+            <div class="font-mono text-lg mb-4">
+                <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+            </div>
+            <p class="text-gray-400 font-mono text-sm">
+                Crafted with HTML, Tailwind CSS, and modern backend spirit
+            </p>
+            <p class="text-gray-500 text-sm mt-2">
+                &copy; 2026 Harshita Jain. All rights reserved.
+            </p>
+        </div>
+    </footer>
+</body>
+</html>

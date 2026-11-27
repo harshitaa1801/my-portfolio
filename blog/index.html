@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Blog - Harshita Jain</title>
+
+    <meta name="description" content="Notes from building backends: observability with Prometheus, Loki and Grafana, API integrations, and debugging write-ups by Harshita Jain.">
+    <meta name="author" content="Harshita Jain">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://harshitajn.tech/blog/">
+
+    <!-- Open Graph / Twitter -->
+    <meta property="og:type" content="website">
+    <meta property="og:url" content="https://harshitajn.tech/blog/">
+    <meta property="og:title" content="Blog - Harshita Jain">
+    <meta property="og:description" content="Notes from building backends: observability, API integrations, and debugging write-ups.">
+    <meta property="og:image" content="https://harshitajn.tech/og-image.jpg">
+    <meta property="og:site_name" content="Harshita Jain - Developer Blog">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="Blog - Harshita Jain">
+    <meta name="twitter:description" content="Notes from building backends: observability, API integrations, and debugging write-ups.">
+    <meta name="twitter:image" content="https://harshitajn.tech/og-image.jpg">
+
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+
+    <!-- Structured Data JSON-LD -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "Blog",
+        "name": "Harshita Jain - Developer Blog",
+        "url": "https://harshitajn.tech/blog/",
+        "author": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech"
+        },
+        "blogPost": [
+            {
+                "@type": "BlogPosting",
+                "headline": "Inside Promtail's Brain (And the \"Negative Compression\" Trap)",
+                "url": "https://harshitajn.tech/blog/observability-series/part-5/",
+                "datePublished": "2026-11-27"
+            },
+            {
+                "@type": "BlogPosting",
+                "headline": "Loki's Secret: Why It's So Cheap to Run",
+                "url": "https://harshitajn.tech/blog/observability-series/part-4/",
+                "datePublished": "2026-11-27"
+            },
+            {
+                "@type": "BlogPosting",
+                "headline": "The \"Query of Death\" and PromQL Defenses",
+                "url": "https://harshitajn.tech/blog/observability-series/part-3/",
+                "datePublished": "2026-11-27"
+            },
+            {
+                "@type": "BlogPosting",
+                "headline": "How Prometheus Actually Uses RAM and Disk",
+                "url": "https://harshitajn.tech/blog/observability-series/part-2/",
+                "datePublished": "2026-06-22"
+            },
+            {
+                "@type": "BlogPosting",
+                "headline": "The Grand Illusion: Why Prometheus and Loki Aren't the Same Database",
+                "url": "https://harshitajn.tech/blog/observability-series/part-1/",
+                "datePublished": "2026-06-22"
+            },
+            {
+                "@type": "BlogPosting",
+                "headline": "How I Fixed the Facebook Login redirect_uri Mismatch Error",
+                "url": "https://harshitajn.tech/blog/solving-meta-api-error/",
+                "datePublished": "2025-01-09"
+            }
+        ]
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'accent': '#3b82f6',
+                        'accent-light': '#60a5fa'
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50">
+    <!-- Navigation -->
+    <nav class="fixed top-0 w-full bg-white/80 backdrop-blur-sm border-b border-gray-200 z-50" aria-label="Main navigation">
+        <div class="max-w-4xl mx-auto px-6 py-4">
+            <div class="flex justify-between items-center">
+                <div class="font-mono font-semibold text-lg">
+                    <a href="/" class="hover:text-accent transition-colors">
+                        <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+                    </a>
+                </div>
+                <div class="hidden md:flex space-x-8">
+                    <a href="/" class="text-gray-600 hover:text-accent transition-colors">Home</a>
+                    <a href="/#about" class="text-gray-600 hover:text-accent transition-colors">About</a>
+                    <a href="/#projects" class="text-gray-600 hover:text-accent transition-colors">Projects</a>
+                    <a href="/blog/" class="text-accent font-medium" aria-current="page">Blog</a>
+                    <a href="/#contact" class="text-gray-600 hover:text-accent transition-colors">Contact</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="pt-24 pb-16 px-6">
+        <div class="max-w-4xl mx-auto">
+            <!-- Page Header -->
+            <header class="mb-12">
+                <h1 class="text-4xl md:text-5xl font-bold mb-4">Blog</h1>
+                <p class="text-lg text-gray-600">Notes from building backends: what broke, how I fixed it, and what's actually happening under the hood.</p>
+            </header>
+
+            <!-- Series -->
+            <section aria-labelledby="series-heading" class="mb-12">
+                <h2 id="series-heading" class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-4">Series</h2>
+
+                <div class="bg-white border border-gray-200 rounded-xl p-6">
+                    <div class="flex flex-wrap items-center gap-2 mb-3">
+                        <span class="inline-flex items-center bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">Observability Series</span>
+                        <span class="text-sm text-gray-500">5 parts · Complete</span>
+                    </div>
+                    <h3 class="text-2xl font-bold mb-2">Under the Hood of the Observability Stack</h3>
+                    <p class="text-gray-600 mb-6">How Prometheus, Loki, Grafana and Promtail actually work: where your metrics and logs live, how they're stored, and the traps that take servers down.</p>
+
+                    <ol class="space-y-3">
+                        <li>
+                            <a href="/blog/observability-series/part-1/" class="group flex items-start gap-4 rounded-lg p-3 -mx-3 hover:bg-gray-50 transition-colors">
+                                <span class="font-mono text-sm text-accent pt-0.5">01</span>
+                                <span>
+                                    <span class="block font-semibold text-gray-900 group-hover:text-accent transition-colors">The Grand Illusion: Why Prometheus and Loki Aren't the Same Database</span>
+                                    <span class="block text-sm text-gray-500">June 22, 2026 · 6 min read</span>
+                                </span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="/blog/observability-series/part-2/" class="group flex items-start gap-4 rounded-lg p-3 -mx-3 hover:bg-gray-50 transition-colors">
+                                <span class="font-mono text-sm text-accent pt-0.5">02</span>
+                                <span>
+                                    <span class="block font-semibold text-gray-900 group-hover:text-accent transition-colors">How Prometheus Actually Uses RAM and Disk</span>
+                                    <span class="block text-sm text-gray-500">June 22, 2026 · 7 min read</span>
+                                </span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="/blog/observability-series/part-3/" class="group flex items-start gap-4 rounded-lg p-3 -mx-3 hover:bg-gray-50 transition-colors">
+                                <span class="font-mono text-sm text-accent pt-0.5">03</span>
+                                <span>
+                                    <span class="block font-semibold text-gray-900 group-hover:text-accent transition-colors">The "Query of Death" and PromQL Defenses</span>
+                                    <span class="block text-sm text-gray-500">November 27, 2026 · 7 min read</span>
+                                </span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="/blog/observability-series/part-4/" class="group flex items-start gap-4 rounded-lg p-3 -mx-3 hover:bg-gray-50 transition-colors">
+                                <span class="font-mono text-sm text-accent pt-0.5">04</span>
+                                <span>
+                                    <span class="block font-semibold text-gray-900 group-hover:text-accent transition-colors">Loki's Secret: Why It's So Cheap to Run</span>
+                                    <span class="block text-sm text-gray-500">November 27, 2026 · 5 min read</span>
+                                </span>
+                            </a>
+                        </li>
+                        <li>
+                            <a href="/blog/observability-series/part-5/" class="group flex items-start gap-4 rounded-lg p-3 -mx-3 hover:bg-gray-50 transition-colors">
+                                <span class="font-mono text-sm text-accent pt-0.5">05</span>
+                                <span>
+                                    <span class="block font-semibold text-gray-900 group-hover:text-accent transition-colors">Inside Promtail's Brain (And the "Negative Compression" Trap)</span>
+                                    <span class="block text-sm text-gray-500">November 27, 2026 · 7 min read</span>
+                                </span>
+                            </a>
+                        </li>
+                    </ol>
+                </div>
+            </section>
+
+            <!-- Standalone posts -->
+            <section aria-labelledby="posts-heading">
+                <h2 id="posts-heading" class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-4">Posts</h2>
+
+                <a href="/blog/solving-meta-api-error/" class="group block bg-white border border-gray-200 rounded-xl p-6 hover:border-accent transition-colors">
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-500 mb-2">
+                        <time datetime="2025-01-09">January 9, 2025</time>
+                        <span aria-hidden="true">•</span>
+                        <span>8 min read</span>
+                        <span aria-hidden="true">•</span>
+                        <span class="text-accent">API Integration</span>
+                    </div>
+                    <h3 class="text-xl font-bold text-gray-900 group-hover:text-accent transition-colors mb-2">How I Fixed the Facebook Login redirect_uri Mismatch Error</h3>
+                    <p class="text-gray-600">Fixing the Facebook Login redirect_uri mismatch error when integrating Facebook Business Login, with code examples and debugging tips.</p>
+                </a>
+            </section>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 text-white py-8 px-6">
+        <div class="max-w-4xl mx-auto text-center">
+            <div class="font-mono text-lg mb-4">
+                <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+            </div>
+            <p class="text-gray-400 font-mono text-sm">
+                Crafted with HTML, Tailwind CSS, and modern backend spirit
+            </p>
+            <p class="text-gray-500 text-sm mt-2">
+                &copy; 2026 Harshita Jain. All rights reserved.
+            </p>
+        </div>
+    </footer>
+</body>
+</html>

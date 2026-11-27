@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Loki's Secret: Why It's So Cheap to Run - Harshita Jain</title>
+
+    <meta name="description" content="Why Loki is so cheap: it indexes only labels and brute-forces the text. Plus local vs. S3 storage, and how the Compactor deletes old logs on a 2-hour delay.">
+    <meta name="keywords" content="Loki, Grafana Loki, logs, Elasticsearch, S3, object storage, compactor, retention, observability, DevOps">
+    <meta name="author" content="Harshita Jain">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://harshitajn.tech/blog/observability-series/part-4/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://harshitajn.tech/blog/observability-series/part-4/">
+    <meta property="og:title" content="Loki's Secret: Why It's So Cheap to Run">
+    <meta property="og:description" content="Why Loki is so cheap: it indexes only labels and brute-forces the text. Plus local vs. S3 storage, and how the Compactor deletes old logs on a 2-hour delay.">
+    <meta property="og:image" content="https://harshitajn.tech/og-image.jpg">
+    <meta property="og:site_name" content="Harshita Jain - Developer Blog">
+    <meta property="article:author" content="Harshita Jain">
+    <meta property="article:published_time" content="2026-11-27T00:00:00Z">
+    <meta property="article:modified_time" content="2026-11-27T00:00:00Z">
+    <meta property="article:section" content="Observability">
+    <meta property="article:tag" content="Loki">
+    <meta property="article:tag" content="Logging">
+    <meta property="article:tag" content="S3">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://harshitajn.tech/blog/observability-series/part-4/">
+    <meta name="twitter:title" content="Loki's Secret: Why It's So Cheap to Run">
+    <meta name="twitter:description" content="Why Loki is so cheap: it indexes only labels and brute-forces the text. Plus local vs. S3 storage, and how the Compactor deletes old logs on a 2-hour delay.">
+    <meta name="twitter:image" content="https://harshitajn.tech/og-image.jpg">
+    <meta name="twitter:creator" content="@harshitajain">
+
+    <!-- Structured Data JSON-LD -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": "Loki's Secret: Why It's So Cheap to Run",
+        "description": "Why Loki is so cheap: it indexes only labels and brute-forces the text. Plus local vs. S3 storage, and how the Compactor deletes old logs on a 2-hour delay.",
+        "image": "https://harshitajn.tech/og-image.jpg",
+        "author": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech",
+            "sameAs": [
+                "https://github.com/harshitaa1801",
+                "https://www.linkedin.com/in/harshitajn/"
+            ]
+        },
+        "publisher": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech"
+        },
+        "datePublished": "2026-11-27T00:00:00Z",
+        "dateModified": "2026-11-27T00:00:00Z",
+        "mainEntityOfPage": {
+            "@type": "WebPage",
+            "@id": "https://harshitajn.tech/blog/observability-series/part-4/"
+        },
+        "keywords": ["Loki", "Grafana Loki", "logs", "Elasticsearch", "S3", "object storage", "compactor", "retention", "observability", "DevOps"],
+        "articleSection": "Observability",
+        "wordCount": 755,
+        "timeRequired": "PT5M",
+        "position": 4,
+        "isPartOf": {
+            "@type": "CreativeWorkSeries",
+            "name": "Under the Hood of the Observability Stack"
+        }
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'accent': '#3b82f6',
+                        'accent-light': '#60a5fa'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .prose h2 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-top: 2rem;
+            margin-bottom: 1rem;
+            color: #111827;
+        }
+        .prose h3 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-top: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: #1f2937;
+        }
+        .prose p {
+            margin-bottom: 1rem;
+            line-height: 1.625;
+            color: #374151;
+        }
+        .prose ul {
+            margin-bottom: 1rem;
+            margin-left: 1.5rem;
+            list-style-type: disc;
+        }
+        .prose li {
+            color: #374151;
+            margin-bottom: 0.5rem;
+        }
+        .prose code {
+            background-color: #f3f4f6;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.875rem;
+            font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+            color: #6366f1;
+        }
+        .prose pre {
+            background-color: #111827;
+            color: #f9fafb;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-bottom: 1rem;
+            max-width: 100%;
+            white-space: pre;
+        }
+        .prose pre code {
+            background-color: transparent;
+            color: #f9fafb;
+            padding: 0;
+        }
+        .prose blockquote {
+            border-left: 4px solid #6366f1;
+            padding-left: 1rem;
+            font-style: italic;
+            color: #4b5563;
+            margin: 1rem 0;
+        }
+        .content-container {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
+        /* Tooltip styles */
+        .tooltip-term {
+            border-bottom: 1px dotted #3b82f6;
+            cursor: help;
+            position: relative;
+            color: #3b82f6;
+            font-weight: 500;
+        }
+
+        .tooltip-term:hover {
+            border-bottom-style: solid;
+        }
+
+        .tooltip-term .tooltip-content {
+            visibility: hidden;
+            opacity: 0;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #1f2937;
+            color: #f9fafb;
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 400;
+            line-height: 1.5;
+            width: max-content;
+            max-width: 300px;
+            z-index: 100;
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            margin-bottom: 8px;
+        }
+
+        .tooltip-term .tooltip-content::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 6px;
+            border-style: solid;
+            border-color: #1f2937 transparent transparent transparent;
+        }
+
+        .tooltip-term:hover .tooltip-content,
+        .tooltip-term:focus .tooltip-content {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        /* Mobile tooltip adjustments */
+        @media (max-width: 640px) {
+            .tooltip-term .tooltip-content {
+                position: fixed;
+                bottom: auto;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                max-width: 90vw;
+                margin-bottom: 0;
+            }
+            .tooltip-term .tooltip-content::after {
+                display: none;
+            }
+        }
+
+        /* Note / callout box */
+        .note-box {
+            background-color: #f8fafc;
+            border-left: 4px solid #3b82f6;
+            border-radius: 0.5rem;
+            padding: 1rem 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* Series navigation box */
+        .series-nav {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* TL;DR box */
+        .tldr-box {
+            background-color: #fefce8;
+            border: 1px solid #fde047;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Navigation -->
+    <nav class="fixed top-0 w-full bg-white/80 backdrop-blur-sm border-b border-gray-200 z-50">
+        <div class="max-w-4xl mx-auto px-6 py-4">
+            <div class="flex justify-between items-center">
+                <div class="font-mono font-semibold text-lg">
+                    <a href="/" class="hover:text-accent transition-colors">
+                        <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+                    </a>
+                </div>
+                <div class="hidden md:flex space-x-8">
+                    <a href="/" class="text-gray-600 hover:text-accent transition-colors">Home</a>
+                    <a href="/#about" class="text-gray-600 hover:text-accent transition-colors">About</a>
+                    <a href="/#projects" class="text-gray-600 hover:text-accent transition-colors">Projects</a>
+                    <a href="/blog/" class="text-gray-600 hover:text-accent transition-colors">Blog</a>
+                    <a href="/#contact" class="text-gray-600 hover:text-accent transition-colors">Contact</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="pt-24 pb-16 px-6 content-container">
+        <div class="max-w-4xl mx-auto">
+            <!-- Series Badge -->
+            <div class="mb-6">
+                <a href="/blog/observability-series/part-3/" class="inline-flex items-center text-sm text-gray-500 hover:text-accent transition-colors mb-2">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                    Part 3: The "Query of Death" and PromQL Defenses
+                </a>
+                <br>
+                <span class="inline-flex items-center bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+                    </svg>
+                    Observability Series - Part 4 of 5
+                </span>
+            </div>
+
+            <!-- Article Header -->
+            <header class="mb-12">
+                <h1 class="text-4xl md:text-5xl font-bold mb-6 text-balance">
+                    Loki's Secret: Why It's So Cheap to Run
+                </h1>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600 mb-6 whitespace-nowrap">
+                    <time datetime="2026-11-27">November 27, 2026</time>
+                    <span>•</span>
+                    <span>5 min read</span>
+                    <span>•</span>
+                    <span class="text-accent">Observability</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Loki</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Logging</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">S3</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Storage</span>
+                </div>
+            </header>
+
+            <!-- Article Content -->
+            <article class="prose max-w-none">
+                <!-- TL;DR -->
+                <div class="tldr-box">
+                    <p class="font-semibold text-yellow-800 mb-2">TL;DR</p>
+                    <p class="text-yellow-900 mb-0">Storing and searching text logs is usually heavy and expensive. Loki turns this upside down. By refusing to index the actual text, Loki acts more like a distributed grep command than a traditional search engine. We also explore the paradox of the 10-minute Compactor and the 2-hour "Death Row."</p>
+                </div>
+
+                <p>Before Loki existed, if a company wanted to aggregate its logs, it usually turned to Elasticsearch. Elasticsearch is brilliant, but it is a <span class="tooltip-term" tabindex="0">Full-Text Search Engine<span class="tooltip-content">A system that indexes every single word within a document (like Google does with websites), allowing instant keyword searches, but requiring a lot of storage and memory.</span></span>.</p>
+
+                <p>When you send a 100-word log line to Elasticsearch, it breaks apart every single word and adds each one to a giant index, so you can search for any random word instantly. This is very fast for the user, but that index can grow as large as the logs themselves, it needs plenty of RAM and fast disks to stay quick, and it gets expensive to scale.</p>
+
+                <p>Loki was built with a totally different philosophy: <strong>Logs should be cheap.</strong></p>
+
+                <h2>1. The Envelope vs. The Letter</h2>
+
+                <p>Loki refuses to index your text.</p>
+
+                <p>When your application sends a log to Loki, Loki only looks at the labels attached to it (the metadata). If we use an analogy, Loki only reads the address on the outside of the <strong>Envelope</strong> (e.g., <code>{job="django", environment="production"}</code>).</p>
+
+                <p>It takes the actual <strong>Letter</strong> (your text log), compresses it into a file called a "Chunk," and drops it into storage.</p>
+
+                <p>When you search for the word "timeout" in Grafana, Loki uses its tiny, lightweight index to find the exact "Django Production" chunk files. Then, it decompresses them on the fly and brute-force scans the text, much like running a standard Linux <span class="tooltip-term" tabindex="0">grep<span class="tooltip-content">A famous command-line utility used in Linux to search plain text for lines that match a pattern. It relies on brute-force scanning rather than a pre-built index.</span></span> command (spread across many workers in a large setup). Because it only indexes the envelope, Loki's index is typically a tiny fraction of the total data size.</p>
+
+                <p>The trade-off: searching is brute force, so a query that matches lots of chunks (a broad label selector over a long time range) is slower than in Elasticsearch. The trick is to narrow down with labels first, then search the text.</p>
+
+                <h2>2. From Local Disks to Infinite S3</h2>
+
+                <p>Because Loki stores these compressed chunks as simple objects, it is flexible about where they live. If you are running a small setup, you can tell Loki's configuration to use your local hard drive:</p>
+
+                <pre><code>common:
+  path_prefix: /var/lib/loki
+  storage:
+    filesystem:
+      chunks_directory: /var/lib/loki/chunks
+      rules_directory: /var/lib/loki/rules</code></pre>
+
+                <p>But as you grow, local disks fill up. At production scale, you can swap <code>filesystem</code> for <code>s3</code> and point Loki at an <span class="tooltip-term" tabindex="0">Amazon S3<span class="tooltip-content">A cloud object storage service designed for massive amounts of unstructured data (like zip files, images, or backups). Significantly cheaper than the disks attached to active servers.</span></span> bucket:</p>
+
+                <pre><code>common:
+  storage:
+    s3:
+      bucketnames: my-loki-logs
+      region: us-east-1</code></pre>
+
+                <p>You'll also need AWS credentials (ideally an IAM role) and <code>object_store: s3</code> in your <code>schema_config</code>. Because S3 object storage is effectively unlimited and cheap, you no longer have to worry about a "Disk Full" crash taking down your logs.</p>
+
+                <h2>3. The Compactor and "Death Row"</h2>
+
+                <p>Whether you store logs on a local disk or in S3, you need to tell Loki to delete old logs, or storage grows forever (on S3 you could use a bucket lifecycle rule instead). How Loki actually deletes these files is a fascinating paradox.</p>
+
+                <p>Retention is handled by a background worker called the <span class="tooltip-term" tabindex="0">Compactor<span class="tooltip-content">A Loki background component that keeps the index tidy and, when retention is enabled, marks and deletes logs older than the retention period.</span></span>, and it's <strong>off by default</strong>. You have to switch it on explicitly:</p>
+
+                <pre><code>compactor:
+  working_directory: /var/lib/loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  delete_request_store: filesystem   # or s3, matching your storage
+
+limits_config:
+  retention_period: 30d</code></pre>
+
+                <p>Forget <code>retention_enabled: true</code>, and Loki will happily keep every log forever, no matter what <code>retention_period</code> says.</p>
+
+                <p>Once it's on, the Compactor wakes up every 10 minutes and scans for logs older than 30 days.</p>
+
+                <p><strong>But it doesn't delete them.</strong></p>
+
+                <p>Instead, it removes them from the search index (so users can't see them anymore) and writes the chunk IDs into a marker file in its working directory. This is the <strong>Death Row Marker</strong>.</p>
+
+                <p>Why the delay? Why not just delete the file instantly? Because Loki <span class="tooltip-term" tabindex="0">caches<span class="tooltip-content">A temporary, ultra-fast storage layer. Systems keep frequently requested data in a cache so they don't have to fetch it from slower storage over and over again.</span></span> its index to make those brute-force queries fast. If Loki deleted a chunk instantly, but a query was still running with an old, cached index that pointed to that chunk, the query would fail with a "chunk not found" error.</p>
+
+                <p>Loki waits an extra 2 hours (the <code>retention_delete_delay</code>) to give all the caches in the system time to refresh and realize the log is gone before it finally, permanently deletes the chunks.</p>
+
+                <!-- Series Navigation -->
+                <div class="series-nav">
+                    <p class="text-gray-700 font-medium mb-2">Up Next in the Series:</p>
+                    <p class="text-gray-600 mb-3">In our final post, we look at Promtail, the silent mail carrier that sits on your application server, and how you can watch it make its network calls in real time.</p>
+                    <a href="/blog/observability-series/part-5/" class="inline-flex items-center text-accent font-medium hover:underline">
+                        Part 5: Inside Promtail's Brain
+                        <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </a>
+                </div>
+            </article>
+
+            <!-- Article Footer -->
+            <footer class="mt-12 pt-8 border-t border-gray-200">
+                <div class="flex items-center justify-between">
+                    <div class="text-sm text-gray-600">
+                        Found this helpful? Share it with others learning about observability and monitoring.
+                    </div>
+                    <a href="/blog/" class="text-accent hover:text-accent-light transition-colors font-medium">
+                        ← Back to Blog
+                    </a>
+                </div>
+            </footer>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 text-white py-8 px-6">
+        <div class="max-w-4xl mx-auto text-center">
+            <div class="font-mono text-lg mb-4">
+                <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+            </div>
+            <p class="text-gray-400 font-mono text-sm">
+                Crafted with HTML, Tailwind CSS, and modern backend spirit
+            </p>
+            <p class="text-gray-500 text-sm mt-2">
+                &copy; 2026 Harshita Jain. All rights reserved.
+            </p>
+        </div>
+    </footer>
+</body>
+</html>

@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Inside Promtail's Brain (And the &quot;Negative Compression&quot; Trap) - Harshita Jain</title>
+
+    <meta name="description" content="How Promtail uses positions.yaml as its buffer, when it can still lose data, why tiny logs can inflate network payloads, and how to tune batching.">
+    <meta name="keywords" content="Promtail, Grafana Alloy, Loki, positions.yaml, batchwait, Snappy, compression, logging, observability, DevOps">
+    <meta name="author" content="Harshita Jain">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://harshitajn.tech/blog/observability-series/part-5/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://harshitajn.tech/blog/observability-series/part-5/">
+    <meta property="og:title" content="Inside Promtail's Brain (And the &quot;Negative Compression&quot; Trap)">
+    <meta property="og:description" content="How Promtail uses positions.yaml as its buffer, when it can still lose data, why tiny logs can inflate network payloads, and how to tune batching.">
+    <meta property="og:image" content="https://harshitajn.tech/og-image.jpg">
+    <meta property="og:site_name" content="Harshita Jain - Developer Blog">
+    <meta property="article:author" content="Harshita Jain">
+    <meta property="article:published_time" content="2026-11-27T00:00:00Z">
+    <meta property="article:modified_time" content="2026-11-27T00:00:00Z">
+    <meta property="article:section" content="Observability">
+    <meta property="article:tag" content="Promtail">
+    <meta property="article:tag" content="Loki">
+    <meta property="article:tag" content="Networking">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://harshitajn.tech/blog/observability-series/part-5/">
+    <meta name="twitter:title" content="Inside Promtail's Brain (And the &quot;Negative Compression&quot; Trap)">
+    <meta name="twitter:description" content="How Promtail uses positions.yaml as its buffer, when it can still lose data, why tiny logs can inflate network payloads, and how to tune batching.">
+    <meta name="twitter:image" content="https://harshitajn.tech/og-image.jpg">
+    <meta name="twitter:creator" content="@harshitajain">
+
+    <!-- Structured Data JSON-LD -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": "Inside Promtail's Brain (And the \"Negative Compression\" Trap)",
+        "description": "How Promtail uses positions.yaml as its buffer, when it can still lose data, why tiny logs can inflate network payloads, and how to tune batching.",
+        "image": "https://harshitajn.tech/og-image.jpg",
+        "author": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech",
+            "sameAs": [
+                "https://github.com/harshitaa1801",
+                "https://www.linkedin.com/in/harshitajn/"
+            ]
+        },
+        "publisher": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech"
+        },
+        "datePublished": "2026-11-27T00:00:00Z",
+        "dateModified": "2026-11-27T00:00:00Z",
+        "mainEntityOfPage": {
+            "@type": "WebPage",
+            "@id": "https://harshitajn.tech/blog/observability-series/part-5/"
+        },
+        "keywords": ["Promtail", "Grafana Alloy", "Loki", "positions.yaml", "batchwait", "Snappy", "compression", "logging", "observability", "DevOps"],
+        "articleSection": "Observability",
+        "wordCount": 1124,
+        "timeRequired": "PT7M",
+        "position": 5,
+        "isPartOf": {
+            "@type": "CreativeWorkSeries",
+            "name": "Under the Hood of the Observability Stack"
+        }
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'accent': '#3b82f6',
+                        'accent-light': '#60a5fa'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .prose h2 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-top: 2rem;
+            margin-bottom: 1rem;
+            color: #111827;
+        }
+        .prose h3 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-top: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: #1f2937;
+        }
+        .prose p {
+            margin-bottom: 1rem;
+            line-height: 1.625;
+            color: #374151;
+        }
+        .prose ul {
+            margin-bottom: 1rem;
+            margin-left: 1.5rem;
+            list-style-type: disc;
+        }
+        .prose li {
+            color: #374151;
+            margin-bottom: 0.5rem;
+        }
+        .prose code {
+            background-color: #f3f4f6;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.875rem;
+            font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+            color: #6366f1;
+        }
+        .prose pre {
+            background-color: #111827;
+            color: #f9fafb;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-bottom: 1rem;
+            max-width: 100%;
+            white-space: pre;
+        }
+        .prose pre code {
+            background-color: transparent;
+            color: #f9fafb;
+            padding: 0;
+        }
+        .prose blockquote {
+            border-left: 4px solid #6366f1;
+            padding-left: 1rem;
+            font-style: italic;
+            color: #4b5563;
+            margin: 1rem 0;
+        }
+        .content-container {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
+        /* Tooltip styles */
+        .tooltip-term {
+            border-bottom: 1px dotted #3b82f6;
+            cursor: help;
+            position: relative;
+            color: #3b82f6;
+            font-weight: 500;
+        }
+
+        .tooltip-term:hover {
+            border-bottom-style: solid;
+        }
+
+        .tooltip-term .tooltip-content {
+            visibility: hidden;
+            opacity: 0;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #1f2937;
+            color: #f9fafb;
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 400;
+            line-height: 1.5;
+            width: max-content;
+            max-width: 300px;
+            z-index: 100;
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            margin-bottom: 8px;
+        }
+
+        .tooltip-term .tooltip-content::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 6px;
+            border-style: solid;
+            border-color: #1f2937 transparent transparent transparent;
+        }
+
+        .tooltip-term:hover .tooltip-content,
+        .tooltip-term:focus .tooltip-content {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        /* Mobile tooltip adjustments */
+        @media (max-width: 640px) {
+            .tooltip-term .tooltip-content {
+                position: fixed;
+                bottom: auto;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                max-width: 90vw;
+                margin-bottom: 0;
+            }
+            .tooltip-term .tooltip-content::after {
+                display: none;
+            }
+        }
+
+        /* Note / callout box */
+        .note-box {
+            background-color: #f8fafc;
+            border-left: 4px solid #3b82f6;
+            border-radius: 0.5rem;
+            padding: 1rem 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* Series navigation box */
+        .series-nav {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* TL;DR box */
+        .tldr-box {
+            background-color: #fefce8;
+            border: 1px solid #fde047;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Navigation -->
+    <nav class="fixed top-0 w-full bg-white/80 backdrop-blur-sm border-b border-gray-200 z-50">
+        <div class="max-w-4xl mx-auto px-6 py-4">
+            <div class="flex justify-between items-center">
+                <div class="font-mono font-semibold text-lg">
+                    <a href="/" class="hover:text-accent transition-colors">
+                        <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+                    </a>
+                </div>
+                <div class="hidden md:flex space-x-8">
+                    <a href="/" class="text-gray-600 hover:text-accent transition-colors">Home</a>
+                    <a href="/#about" class="text-gray-600 hover:text-accent transition-colors">About</a>
+                    <a href="/#projects" class="text-gray-600 hover:text-accent transition-colors">Projects</a>
+                    <a href="/blog/" class="text-gray-600 hover:text-accent transition-colors">Blog</a>
+                    <a href="/#contact" class="text-gray-600 hover:text-accent transition-colors">Contact</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="pt-24 pb-16 px-6 content-container">
+        <div class="max-w-4xl mx-auto">
+            <!-- Series Badge -->
+            <div class="mb-6">
+                <a href="/blog/observability-series/part-4/" class="inline-flex items-center text-sm text-gray-500 hover:text-accent transition-colors mb-2">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                    Part 4: Loki's Secret: Why It's So Cheap to Run
+                </a>
+                <br>
+                <span class="inline-flex items-center bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+                    </svg>
+                    Observability Series - Part 5 of 5
+                </span>
+            </div>
+
+            <!-- Article Header -->
+            <header class="mb-12">
+                <h1 class="text-4xl md:text-5xl font-bold mb-6 text-balance">
+                    Inside Promtail's Brain (And the "Negative Compression" Trap)
+                </h1>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600 mb-6 whitespace-nowrap">
+                    <time datetime="2026-11-27">November 27, 2026</time>
+                    <span>•</span>
+                    <span>7 min read</span>
+                    <span>•</span>
+                    <span class="text-accent">Observability</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Promtail</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Loki</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Networking</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Alloy</span>
+                </div>
+            </header>
+
+            <!-- Article Content -->
+            <article class="prose max-w-none">
+                <!-- TL;DR -->
+                <div class="tldr-box">
+                    <p class="font-semibold text-yellow-800 mb-2">TL;DR</p>
+                    <p class="text-yellow-900 mb-0">Promtail is the unsung hero of the logging stack. It reads your files and pushes them over the network. But how does it survive a Loki outage, and when does it actually lose data? And why do tiny logs sometimes take up MORE network space than they did on disk? We strip away the noise to see exactly what Promtail is doing.</p>
+                </div>
+
+                <div class="note-box">
+                    <p class="mb-0"><strong>A note on Promtail:</strong> Promtail reached end-of-life on March 2, 2026, and <span class="tooltip-term" tabindex="0">Grafana Alloy<span class="tooltip-content">Grafana's current telemetry collector and the official replacement for Promtail. It can collect logs, metrics, and traces with one agent.</span></span> is its replacement. Everything in this post (the positions file, batching, the overhead trap) applies to Alloy's <code>loki.source.file</code> and <code>loki.write</code> components too, just with different config syntax.</p>
+                </div>
+
+                <p>We've covered the databases (Prometheus and Loki), but databases are useless without data. That data is delivered by Promtail, the <span class="tooltip-term" tabindex="0">agent<span class="tooltip-content">A lightweight program that runs in the background of a server, collecting data and sending it to a larger, centralized system.</span></span> installed directly on your production server alongside your application.</p>
+
+                <p>Promtail tails your physical log files, packages them up, and fires them across the network via HTTP POST requests.</p>
+
+                <h2>1. The positions.yaml Bookmark</h2>
+
+                <p>What happens if your Loki server reboots and goes offline for 10 minutes? Promtail is trying to send logs, but getting connection errors. Where does it store the unsent logs while it waits?</p>
+
+                <p>Mostly, it doesn't. By default, Promtail has no database or Write-Ahead Log of its own (newer versions added an optional, experimental one).</p>
+
+                <p>Instead, it uses a lightweight trick: <strong>it uses your actual log files as the buffer.</strong> Promtail maintains a tiny file on your server called <code>positions.yaml</code>. It is quite literally a bookmark. It looks like this:</p>
+
+                <pre><code>positions:
+  /var/log/django/app_log.log: "31726866"</code></pre>
+
+                <p>That number is a <span class="tooltip-term" tabindex="0">Byte Offset<span class="tooltip-content">A position within a file, measured by counting the exact number of bytes from the very beginning of the file.</span></span>. It means, <em>"I have read the first 31,726,866 bytes of this file."</em> Promtail saves this bookmark every 10 seconds, so after a restart it picks up where it left off instead of re-reading the whole file.</p>
+
+                <p>When Loki goes down, Promtail holds on to the batch it was trying to send and retries it with increasing delays. While it's stuck retrying, it stops reading new lines. Your Django app keeps writing logs, so the file grows, and the unread part of the file becomes the backlog. When Loki comes back, Promtail sends the stuck batch, then reads the backlog from its bookmark and catches up.</p>
+
+                <p>But the safety net has holes:</p>
+
+                <ul>
+                    <li><strong>Retries run out.</strong> With the default backoff settings (10 retries, waiting up to 5 minutes between them), Promtail gives up after roughly 8–9 minutes and drops the batch it was holding. A 10-minute outage can cost you that batch. Raise <code>max_retries</code> in <code>backoff_config</code> if your Loki outages tend to run long.</li>
+                    <li><strong>Files disappear.</strong> If log rotation deletes or compresses a file before Promtail has read it, those lines are gone.</li>
+                    <li><strong>Crashes can duplicate.</strong> Because the bookmark is only saved every 10 seconds, a Promtail crash can cause a few lines to be sent twice.</li>
+                </ul>
+
+                <p>So the file-as-buffer trick is very good, but "can never lose data" would be overselling it.</p>
+
+                <h2>2. The Negative Compression Trap</h2>
+
+                <p>Promtail saves network bandwidth by compressing each batch of logs with the <span class="tooltip-term" tabindex="0">Snappy<span class="tooltip-content">A compression algorithm developed by Google. Unlike ZIP, which aims for the smallest possible files, Snappy prioritizes raw speed.</span></span> algorithm before sending it. But sometimes, a strange thing happens: <strong>Payload Inflation</strong> (or Negative Compression).</p>
+
+                <p>If you check Prometheus, you might see that Promtail read 100 bytes of logs from your disk but sent 200 bytes over the network!</p>
+
+                <p>This is the <a href="/blog/observability-series/part-4/" class="text-accent hover:underline">Envelope vs. The Letter</a> problem again. Every push is wrapped in a <span class="tooltip-term" tabindex="0">Protobuf<span class="tooltip-content">Protocol Buffers: a compact binary format from Google for sending structured data between programs. Smaller and faster to parse than JSON.</span></span> API <span class="tooltip-term" tabindex="0">payload<span class="tooltip-content">The actual data being transmitted in an API call, excluding the lower-level network headers (like IP addresses or routing data).</span></span>. Each log line carries its own timestamp, and each stream in the batch carries its full set of labels, plus some structural formatting. If your application only writes a few extremely short lines (e.g., <code>[INFO] OK</code>) per second, each batch holds just a handful of lines, and the envelope is heavier than the letters inside it. On top of that, compression can't do much with a few short lines; it needs repetition to work with.</p>
+
+                <p>The fix is to make Promtail more patient, so each batch carries more letters per envelope. Promtail sends a batch when either of two limits is hit: a time limit (<code>batchwait</code>, default 1s) or a size limit (<code>batchsize</code>, default 1 MiB). On a quiet server, the 1-second timer always fires first. So raise the timer:</p>
+
+                <pre><code>clients:
+  - url: http://localhost:3100/loki/api/v1/push
+    batchwait: 10s      # Wait up to 10 seconds (default: 1s)
+    batchsize: 1048576  # ...or until 1 MiB is collected (the default)</code></pre>
+
+                <p>By grouping more logs into each batch, the label overhead is shared across many lines, and the compression algorithm finally has enough text to squeeze. The trade-off is latency: logs show up in Grafana up to 10 seconds later. Rerun the compression-ratio query from <a href="/blog/observability-series/part-1/" class="text-accent hover:underline">Part 1</a> before and after to see the difference.</p>
+
+                <h2>3. Seeing the API Calls (Filtering the Noise)</h2>
+
+                <p>If you turn on Promtail's debug logging (<code>-log.level=debug</code>) to see if it's working, your terminal fills with text: details about every file it watches, every target it discovers, and every pipeline stage it runs.</p>
+
+                <p>If your app generates 1,000 logs a second, the terminal scrolls so fast you can't see the actual network pushes.</p>
+
+                <p>To find the network activity, pipe the logs through a grep filter:</p>
+
+                <pre><code>journalctl -u promtail -f | grep -iE "flush|batch|push"</code></pre>
+
+                <p>The terminal now stays quiet until a line about batching or pushing appears, and failed pushes (like <code>error sending batch, will retry</code>) jump right out. The exact wording of these messages varies between Promtail versions, so adjust the filter words if needed.</p>
+
+                <p>For proof that pushes are succeeding, the most reliable source is Promtail's own metrics:</p>
+
+                <pre><code>curl -s localhost:9080/metrics | grep promtail_request_duration_seconds_count</code></pre>
+
+                <p>Each successful push shows up with <code>status_code="204"</code> (Loki's "accepted" response). Run it twice, a few seconds apart, and watch the count climb: that's one tick for every envelope the mail carrier delivers.</p>
+
+                <p><strong>You've officially watched the mail carrier deliver the envelope.</strong></p>
+
+                <h2>4. Wrapping Up the Series</h2>
+
+                <p>Over five posts, we've followed data through the whole stack:</p>
+
+                <ul>
+                    <li><a href="/blog/observability-series/part-1/" class="text-accent hover:underline">Part 1</a>: Prometheus and Loki are separate databases. Grafana just shows them side by side.</li>
+                    <li><a href="/blog/observability-series/part-2/" class="text-accent hover:underline">Part 2</a>: Prometheus keeps recent data in RAM, protects it with a WAL, and squeezes it with Gorilla compression.</li>
+                    <li><a href="/blog/observability-series/part-3/" class="text-accent hover:underline">Part 3</a>: Heavy queries can OOM-kill Prometheus, and flags like <code>--query.max-samples</code> are your guardrails.</li>
+                    <li><a href="/blog/observability-series/part-4/" class="text-accent hover:underline">Part 4</a>: Loki stays cheap by indexing only labels, and deletes old logs on a deliberate delay.</li>
+                    <li>Part 5: Promtail uses your log files as its buffer, and batching keeps its envelopes efficient.</li>
+                </ul>
+
+                <p>The common thread: <strong>each tool is fast because it refuses to do something.</strong> Prometheus refuses to store text, Loki refuses to index it, and Promtail refuses to keep its own copy. Once you know what each tool refuses to do, its limits stop being surprises.</p>
+
+                <!-- Series Navigation -->
+                <div class="series-nav">
+                    <p class="text-gray-700 font-medium mb-2">That's the end of the series.</p>
+                    <p class="text-gray-600 mb-3">Thanks for reading all five parts! New here? Start from the beginning.</p>
+                    <a href="/blog/observability-series/part-1/" class="inline-flex items-center text-accent font-medium hover:underline">
+                        Part 1: The Grand Illusion
+                        <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </a>
+                </div>
+            </article>
+
+            <!-- Article Footer -->
+            <footer class="mt-12 pt-8 border-t border-gray-200">
+                <div class="flex items-center justify-between">
+                    <div class="text-sm text-gray-600">
+                        Found this helpful? Share it with others learning about observability and monitoring.
+                    </div>
+                    <a href="/blog/" class="text-accent hover:text-accent-light transition-colors font-medium">
+                        ← Back to Blog
+                    </a>
+                </div>
+            </footer>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 text-white py-8 px-6">
+        <div class="max-w-4xl mx-auto text-center">
+            <div class="font-mono text-lg mb-4">
+                <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+            </div>
+            <p class="text-gray-400 font-mono text-sm">
+                Crafted with HTML, Tailwind CSS, and modern backend spirit
+            </p>
+            <p class="text-gray-500 text-sm mt-2">
+                &copy; 2026 Harshita Jain. All rights reserved.
+            </p>
+        </div>
+    </footer>
+</body>
+</html>

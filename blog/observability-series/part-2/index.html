@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>How Prometheus Actually Uses RAM and Disk - Harshita Jain</title>
+
+    <meta name="description" content="Map the exact journey of a metric—from your Django app into Prometheus's RAM, backed up by a Write-Ahead Log, and compressed with Gorilla encoding. Understand why Prometheus is so fast.">
+    <meta name="keywords" content="Prometheus, RAM, disk, WAL, Write-Ahead Log, Gorilla compression, metrics, time-series, observability, DevOps">
+    <meta name="author" content="Harshita Jain">
+    <meta name="robots" content="index, follow">
+    <link rel="canonical" href="https://harshitajn.tech/blog/observability-series/part-2/">
+
+    <!-- Open Graph / Facebook -->
+    <meta property="og:type" content="article">
+    <meta property="og:url" content="https://harshitajn.tech/blog/observability-series/part-2/">
+    <meta property="og:title" content="How Prometheus Actually Uses RAM and Disk">
+    <meta property="og:description" content="Map the exact journey of a metric—from your Django app into Prometheus's RAM, backed up by a Write-Ahead Log, and compressed with Gorilla encoding.">
+    <meta property="og:image" content="https://harshitajn.tech/images/prometheus-ram-disk.jpg">
+    <meta property="og:site_name" content="Harshita Jain - Developer Blog">
+    <meta property="article:author" content="Harshita Jain">
+    <meta property="article:published_time" content="2026-06-22T00:00:00Z">
+    <meta property="article:modified_time" content="2026-06-22T00:00:00Z">
+    <meta property="article:section" content="Observability">
+    <meta property="article:tag" content="Prometheus">
+    <meta property="article:tag" content="WAL">
+    <meta property="article:tag" content="Compression">
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:url" content="https://harshitajn.tech/blog/observability-series/part-2/">
+    <meta name="twitter:title" content="How Prometheus Actually Uses RAM and Disk">
+    <meta name="twitter:description" content="Map the exact journey of a metric—from your Django app into Prometheus's RAM, backed up by a Write-Ahead Log, and compressed with Gorilla encoding.">
+    <meta name="twitter:image" content="https://harshitajn.tech/images/prometheus-ram-disk.jpg">
+    <meta name="twitter:creator" content="@harshitajain">
+
+    <!-- Structured Data JSON-LD -->
+    <script type="application/ld+json">
+    {
+        "@context": "https://schema.org",
+        "@type": "BlogPosting",
+        "headline": "How Prometheus Actually Uses RAM and Disk",
+        "description": "Map the exact journey of a metric—from your Django app into Prometheus's RAM, backed up by a Write-Ahead Log, and compressed with Gorilla encoding.",
+        "image": "https://harshitajn.tech/images/prometheus-ram-disk.jpg",
+        "author": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech",
+            "sameAs": [
+                "https://github.com/harshitaa1801",
+                "https://www.linkedin.com/in/harshitajn/"
+            ]
+        },
+        "publisher": {
+            "@type": "Person",
+            "name": "Harshita Jain",
+            "url": "https://harshitajn.tech"
+        },
+        "datePublished": "2026-06-22T00:00:00Z",
+        "dateModified": "2026-06-22T00:00:00Z",
+        "mainEntityOfPage": {
+            "@type": "WebPage",
+            "@id": "https://harshitajn.tech/blog/observability-series/part-2/"
+        },
+        "keywords": ["Prometheus", "RAM", "disk", "WAL", "Gorilla compression", "metrics", "observability"],
+        "articleSection": "Observability",
+        "wordCount": 1000,
+        "timeRequired": "PT7M",
+        "position": 2,
+        "isPartOf": {
+            "@type": "CreativeWorkSeries",
+            "name": "Under the Hood of the Observability Stack"
+        }
+    }
+    </script>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'accent': '#3b82f6',
+                        'accent-light': '#60a5fa'
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .prose h2 {
+            font-size: 1.5rem;
+            font-weight: 700;
+            margin-top: 2rem;
+            margin-bottom: 1rem;
+            color: #111827;
+        }
+        .prose h3 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin-top: 1.5rem;
+            margin-bottom: 0.75rem;
+            color: #1f2937;
+        }
+        .prose p {
+            margin-bottom: 1rem;
+            line-height: 1.625;
+            color: #374151;
+        }
+        .prose ul {
+            margin-bottom: 1rem;
+            margin-left: 1.5rem;
+            list-style-type: disc;
+        }
+        .prose li {
+            color: #374151;
+            margin-bottom: 0.5rem;
+        }
+        .prose code {
+            background-color: #f3f4f6;
+            padding: 0.25rem 0.5rem;
+            border-radius: 0.25rem;
+            font-size: 0.875rem;
+            font-family: ui-monospace, SFMono-Regular, "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+            color: #6366f1;
+        }
+        .prose pre {
+            background-color: #111827;
+            color: #f9fafb;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            overflow-x: auto;
+            margin-bottom: 1rem;
+            max-width: 100%;
+            white-space: pre;
+        }
+        .prose pre code {
+            background-color: transparent;
+            color: #f9fafb;
+            padding: 0;
+        }
+        .prose blockquote {
+            border-left: 4px solid #6366f1;
+            padding-left: 1rem;
+            font-style: italic;
+            color: #4b5563;
+            margin: 1rem 0;
+        }
+        .content-container {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+
+        /* Tooltip styles */
+        .tooltip-term {
+            border-bottom: 1px dotted #3b82f6;
+            cursor: help;
+            position: relative;
+            color: #3b82f6;
+            font-weight: 500;
+        }
+
+        .tooltip-term:hover {
+            border-bottom-style: solid;
+        }
+
+        .tooltip-term .tooltip-content {
+            visibility: hidden;
+            opacity: 0;
+            position: absolute;
+            bottom: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            background-color: #1f2937;
+            color: #f9fafb;
+            padding: 0.75rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 400;
+            line-height: 1.5;
+            width: max-content;
+            max-width: 300px;
+            z-index: 100;
+            transition: opacity 0.2s ease, visibility 0.2s ease;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            margin-bottom: 8px;
+        }
+
+        .tooltip-term .tooltip-content::after {
+            content: '';
+            position: absolute;
+            top: 100%;
+            left: 50%;
+            transform: translateX(-50%);
+            border-width: 6px;
+            border-style: solid;
+            border-color: #1f2937 transparent transparent transparent;
+        }
+
+        .tooltip-term:hover .tooltip-content,
+        .tooltip-term:focus .tooltip-content {
+            visibility: visible;
+            opacity: 1;
+        }
+
+        /* Mobile tooltip adjustments */
+        @media (max-width: 640px) {
+            .tooltip-term .tooltip-content {
+                position: fixed;
+                bottom: auto;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                max-width: 90vw;
+                margin-bottom: 0;
+            }
+            .tooltip-term .tooltip-content::after {
+                display: none;
+            }
+        }
+
+        /* Note / callout box */
+        .note-box {
+            background-color: #f8fafc;
+            border-left: 4px solid #3b82f6;
+            border-radius: 0.5rem;
+            padding: 1rem 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* Series navigation box */
+        .series-nav {
+            background: linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%);
+            border: 1px solid #bfdbfe;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin: 1.5rem 0;
+        }
+
+        /* TL;DR box */
+        .tldr-box {
+            background-color: #fefce8;
+            border: 1px solid #fde047;
+            border-radius: 0.75rem;
+            padding: 1.25rem;
+            margin-bottom: 2rem;
+        }
+    </style>
+</head>
+<body class="bg-gray-50">
+    <!-- Navigation -->
+    <nav class="fixed top-0 w-full bg-white/80 backdrop-blur-sm border-b border-gray-200 z-50">
+        <div class="max-w-4xl mx-auto px-6 py-4">
+            <div class="flex justify-between items-center">
+                <div class="font-mono font-semibold text-lg">
+                    <a href="/" class="hover:text-accent transition-colors">
+                        <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+                    </a>
+                </div>
+                <div class="hidden md:flex space-x-8">
+                    <a href="/" class="text-gray-600 hover:text-accent transition-colors">Home</a>
+                    <a href="/#about" class="text-gray-600 hover:text-accent transition-colors">About</a>
+                    <a href="/#projects" class="text-gray-600 hover:text-accent transition-colors">Projects</a>
+                    <a href="/blog/" class="text-gray-600 hover:text-accent transition-colors">Blog</a>
+                    <a href="/#contact" class="text-gray-600 hover:text-accent transition-colors">Contact</a>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="pt-24 pb-16 px-6 content-container">
+        <div class="max-w-4xl mx-auto">
+            <!-- Series Badge -->
+            <div class="mb-6">
+                <a href="/blog/observability-series/part-1/" class="inline-flex items-center text-sm text-gray-500 hover:text-accent transition-colors mb-2">
+                    <svg class="w-4 h-4 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
+                    </svg>
+                    Part 1: The Grand Illusion
+                </a>
+                <br>
+                <span class="inline-flex items-center bg-green-100 text-green-800 px-3 py-1 rounded-full text-sm font-medium">
+                    <svg class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path>
+                    </svg>
+                    Observability Series - Part 2 of 5
+                </span>
+            </div>
+
+            <!-- Article Header -->
+            <header class="mb-12">
+                <h1 class="text-4xl md:text-5xl font-bold mb-6 text-balance">
+                    How Prometheus Actually Uses RAM and Disk
+                </h1>
+                <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-gray-600 mb-6 whitespace-nowrap">
+                    <time datetime="2026-06-22">June 22, 2026</time>
+                    <span>•</span>
+                    <span>7 min read</span>
+                    <span>•</span>
+                    <span class="text-accent">Observability</span>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Prometheus</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">WAL</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Compression</span>
+                    <span class="bg-accent/10 text-accent px-3 py-1 rounded-full text-sm">Memory</span>
+                </div>
+            </header>
+
+            <!-- Article Content -->
+            <article class="prose max-w-none">
+                <!-- TL;DR -->
+                <div class="tldr-box">
+                    <p class="font-semibold text-yellow-800 mb-2">TL;DR</p>
+                    <p class="text-yellow-900 mb-0">Prometheus doesn't just write numbers to a hard drive. In this post, we map the exact journey of a metric—from a temporary whiteboard in Django, into Prometheus's RAM (squeezed by Gorilla compression as it arrives), backed up by a Write-Ahead Log, and finally sealed into blocks on disk. If you want to know why Prometheus is so fast, it's all about memory management.</p>
+                </div>
+
+                <p>If you followed along in <a href="/blog/observability-series/part-1/" class="text-accent hover:underline">Part 1</a>, you know that Prometheus acts like a health inspector. It walks over to your application every 15 seconds, scrapes the numbers, and walks away.</p>
+
+                <p>But what actually happens to that number once Prometheus grabs it?</p>
+
+                <p>If you assume Prometheus just opens a file on your server's hard drive and writes the number down like a standard database, you are drastically underestimating the engineering behind this tool. To process thousands (or in large deployments, millions) of data points a second, Prometheus has to play a dangerous game with your server's RAM.</p>
+
+                <h2>1. The Public Whiteboard vs. The Private Brain</h2>
+
+                <p>Let's start at your application. If you have a Django app generating metrics using a library like <code>prometheus_client</code>, the numbers are often exposed via an in-memory registry. In production setups with multiple worker processes, teams sometimes write these to a <span class="tooltip-term" tabindex="0">tmpfs<span class="tooltip-content">A trick used by Linux to treat a chunk of RAM as if it were a normal folder on your hard drive. Extremely fast, but everything in it vanishes when the server restarts.</span></span> directory—a chunk of RAM that Linux treats as a normal folder.</p>
+
+                <p>Think of tmpfs as a public whiteboard that exists entirely in the server's RAM.</p>
+
+                <p>Django runs up to the whiteboard, writes "Current CPU: 45%", and walks away. 15 seconds later, Prometheus knocks on the <code>/metrics</code> door. Prometheus never walks into the room itself: the client library inside Django reads the whiteboard and hands the numbers over HTTP, and Prometheus copies them into its own private brain (its <span class="tooltip-term" tabindex="0">Heap Memory<span class="tooltip-content">The portion of a computer's RAM that an application (like Prometheus) explicitly claims for itself to hold active data while it is running.</span></span>).</p>
+
+                <p>Why not just organize everything directly on the hard drive? Because disks (even SSDs) are far slower than RAM, especially for small, scattered writes. Prometheus tracks thousands of separate series, and each scrape adds a new sample to every one of them. Updating thousands of compressed structures on disk, every 15 seconds, would quickly make the disk the bottleneck.</p>
+
+                <p>By keeping the active numbers in RAM, Prometheus gets very fast reads and writes. But RAM is volatile. If the server loses power, the brain is wiped clean.</p>
+
+                <h2>2. The Active Chunk and the WAL (Safety vs. Speed)</h2>
+
+                <p>To balance this extreme speed with safety, Prometheus uses a two-part system.</p>
+
+                <p>Inside its RAM, Prometheus keeps the most recent data in a structure called the <span class="tooltip-term" tabindex="0">Head Block<span class="tooltip-content">The in-memory part of the Prometheus database that holds the most recent samples (roughly the last 2–3 hours) before they are written to disk as a permanent block.</span></span>. Every series (every unique metric and label combination) gets its own small, compressed <span class="tooltip-term" tabindex="0">Chunk<span class="tooltip-content">A small compressed container holding up to about 120 samples of a single series. At a 15-second scrape interval, one chunk covers about 30 minutes.</span></span> inside the Head, which it keeps appending new samples to.</p>
+
+                <p>Every time a new number arrives, Prometheus appends it to that series' chunk in RAM, but it also quickly jots down a backup copy on the physical hard drive. This backup is called the <span class="tooltip-term" tabindex="0">Write-Ahead Log (WAL)<span class="tooltip-content">A sequential, append-only log file on disk (Snappy-compressed by default). It acts as an emergency restore point so in-memory data can be rebuilt if Prometheus crashes.</span></span>.</p>
+
+                <p>Wait, didn't we just say disks are too slow? The trick is <em>how</em> the WAL writes. It never goes back to update anything. It simply appends records to the end of a file, one after another, in batches. Sequential appends like this are the one kind of disk write that is cheap.</p>
+
+                <p>Think of the WAL as an emergency safety net. Queries never read from it. But if someone trips over the server's power cord and the RAM is wiped out, the WAL saves the day. When the server reboots, Prometheus replays the WAL and rebuilds its in-memory Head almost exactly as it was before the crash.</p>
+
+                <p>Every couple of hours, once the Head holds enough data, Prometheus cuts off the oldest 2-hour window and writes it to disk as a permanent, immutable <strong>block</strong>. It then truncates the part of the WAL that block covered, and the cycle continues. Later, a background compaction step merges these small 2-hour blocks into bigger ones.</p>
+
+                <h2>3. The Magic of Gorilla Compression</h2>
+
+                <p>So how does Prometheus fit all of this in RAM in the first place? The samples in those chunks are never stored as plain numbers. As each sample arrives, Prometheus encodes it with a clever scheme from Facebook's Gorilla paper, known as <span class="tooltip-term" tabindex="0">Gorilla Compression<span class="tooltip-content">An algorithm optimized for time-series data. It uses Delta-of-Deltas for timestamps and XOR compression for values, achieving incredible compression ratios.</span></span>.</p>
+
+                <p>Gorilla uses two tricks: <strong>Delta-of-Deltas</strong> for timestamps (instead of storing full Unix timestamps, it stores tiny differences between consecutive timestamps) and <strong>XOR compression</strong> for values.</p>
+
+                <p>Here's why XOR works so well: imagine a metric tracking how many servers you have online. The data points over a minute look like this: <code>[5, 5, 5, 5, 5]</code>.</p>
+
+                <p>When you XOR a number with itself (5 XOR 5), you get zero. Zeros compress extremely well: a repeated value is stored as a single bit. Because consecutive metrics rarely change dramatically, XOR-ing a value with its predecessor often produces mostly zeros.</p>
+
+                <p>Because of this, Prometheus shrinks each data point down to about <strong>1 to 2 bytes</strong>, in RAM and on disk alike. (Each sample is a timestamp plus a 64-bit float, so that's 16 bytes uncompressed.)</p>
+
+                <h2>4. Why Duplicates are Proof of Time</h2>
+
+                <p>One of the most confusing things for beginners is looking at raw Prometheus data and seeing the same numbers repeated over and over. If my website has had exactly 1,000 visitors for the last hour, why does Prometheus keep scraping and storing <code>1000</code> every 15 seconds? Why not just scrape it once?</p>
+
+                <p>Because in time-series databases, <strong>the duplicates are the math</strong>. And thanks to Gorilla, they cost almost nothing: a repeated value takes about one bit. That is the golden rule of Prometheus: <strong>storage compresses, queries calculate</strong>. Store everything cheaply, and do the thinking at query time.</p>
+
+                <p>When a Grafana panel uses a function like <code>rate()</code>, Grafana sends the query to Prometheus, and Prometheus does the math: it compares samples inside a time window to work out how fast the number is changing. That needs at least two samples in every window. A flat line of <code>1000, 1000, 1000</code> is how Prometheus <em>proves</em> the rate is zero, instead of guessing.</p>
+
+                <p>There's a second reason. If Prometheus gets no fresh sample for a series for 5 minutes, it treats the series as <strong>stale</strong>, and it disappears from your graphs. Without the duplicates, Prometheus couldn't tell whether your website still has 1,000 visitors right now or whether the app died an hour ago. The constant, repetitive scraping is the heartbeat that proves your application is still alive and reporting.</p>
+
+                <div class="note-box">
+                    <p class="mb-2"><strong>Counters vs. Gauges</strong></p>
+                    <p class="mb-0"><code>rate()</code> is meant for <span class="tooltip-term" tabindex="0">Counters<span class="tooltip-content">A metric that only goes up (like total requests served). Use rate() to calculate how fast it's increasing. Resets to zero when the application restarts.</span></span>, metrics that only go up (like total visitors), and it gives you the per-second rate of increase. <span class="tooltip-term" tabindex="0">Gauges<span class="tooltip-content">A metric that can go up or down (like current CPU usage or temperature). Read it directly without rate().</span></span> can go up or down (like current CPU usage) and are read directly, without <code>rate()</code>.</p>
+                </div>
+
+                <!-- Series Navigation -->
+                <div class="series-nav">
+                    <p class="text-gray-700 font-medium mb-2">Up Next in the Series:</p>
+                    <p class="text-gray-600 mb-3">In our next post, we will look at what happens when you ask Prometheus to calculate too much at once, and how a single bad PromQL query can accidentally crash your entire server.</p>
+                    <a href="/blog/observability-series/part-3/" class="inline-flex items-center text-accent font-medium hover:underline">
+                        Part 3: The "Query of Death" and PromQL Defenses
+                        <svg class="w-4 h-4 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
+                        </svg>
+                    </a>
+                </div>
+            </article>
+
+            <!-- Article Footer -->
+            <footer class="mt-12 pt-8 border-t border-gray-200">
+                <div class="flex items-center justify-between">
+                    <div class="text-sm text-gray-600">
+                        Found this helpful? Share it with others learning about observability and monitoring.
+                    </div>
+                    <a href="/blog/" class="text-accent hover:text-accent-light transition-colors font-medium">
+                        ← Back to Blog
+                    </a>
+                </div>
+            </footer>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-900 text-white py-8 px-6">
+        <div class="max-w-4xl mx-auto text-center">
+            <div class="font-mono text-lg mb-4">
+                <span class="text-accent">&lt;</span>harshita<span class="text-accent">/&gt;</span>
+            </div>
+            <p class="text-gray-400 font-mono text-sm">
+                Crafted with HTML, Tailwind CSS, and modern backend spirit
+            </p>
+            <p class="text-gray-500 text-sm mt-2">
+                &copy; 2026 Harshita Jain. All rights reserved.
+            </p>
+        </div>
+    </footer>
+</body>
+</html>
